@@ -1136,7 +1136,7 @@ document.getElementById('exportCsvBtn').addEventListener('click', async () => {
   await withBtnLoading(btn, async () => {
     const qs = buildBoardQueryParams(true);
     try {
-      const res = await fetch('/api/board/export.csv?' + qs.toString(), { headers: viewHeaders(), credentials: 'same-origin', redirect: 'error' });
+      const res = await fetch(apiPath('/api/board/export.csv') + '?' + qs.toString(), { headers: viewHeaders(), credentials: 'same-origin', redirect: 'error' });
       if (!res.ok) return;
       const blob = await res.blob();
       const objUrl = URL.createObjectURL(blob);
@@ -1316,7 +1316,7 @@ document.getElementById('adminLockBtn').addEventListener('click', async () => {
   isAdminSession = false;
   sessionStorage.removeItem('agf_admin_key');
   if (wasCookieAdmin) {
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { 'X-Requested-With': 'agy-family' } }).catch(() => {});
+    await fetch(apiPath('/api/auth/logout'), { method: 'POST', credentials: 'same-origin', headers: { 'X-Requested-With': 'agy-family' } }).catch(() => {});
   }
   if (lastBoardData?.viewer?.authMode === 'cli-only') {
     location.reload();
@@ -1334,7 +1334,7 @@ document.getElementById('adminLoginBtn').addEventListener('click', async () => {
   if (!enteredKey) return;
   await withBtnLoading(btn, async () => {
     try {
-      const r = await fetch('/api/auth/admin-session', {
+      const r = await fetch(apiPath('/api/auth/admin-session'), {
         method: 'POST',
         credentials: 'same-origin',
         redirect: 'error',
@@ -1347,6 +1347,7 @@ document.getElementById('adminLoginBtn').addEventListener('click', async () => {
       adminKey = '';
       document.getElementById('adminKeyInput').value = '';
       await loadAdmin();
+      if (typeof loadFamilyGroups === 'function') loadFamilyGroups();
     } catch (e) {
       adminKey = '';
       document.getElementById('adminAuthErr').textContent = e.message;
@@ -1467,6 +1468,7 @@ document.getElementById('saveSettingsBtn').addEventListener('click', async () =>
       msg.textContent = lang === 'zh' ? '已保存' : 'Saved';
       showToast(lang === 'zh' ? '配置已保存' : 'Settings saved');
       await fetchBoard({ silent: true });
+      if (typeof loadFamilyGroups === 'function') loadFamilyGroups();
     } catch (e) {
       msg.style.color = 'var(--danger)';
       msg.textContent = e.message;
@@ -1602,6 +1604,323 @@ memberRowsTipEl?.addEventListener('mouseout', (e) => {
 memberRowsTipEl?.addEventListener('click', hideQuotaTip);
 window.addEventListener('scroll', hideQuotaTip, { passive: true, capture: true });
 window.addEventListener('resize', hideQuotaTip, { passive: true });
+
+let cachedFamilyGroups = [];
+
+function groupQuotaCls(pct) {
+  if (pct === null || pct === undefined) return '';
+  if (pct <= 15) return 'is-danger';
+  if (pct <= 35) return 'is-warn';
+  return 'is-good';
+}
+
+function renderGroupSwitcherBar(groups, isAdminViewer) {
+  const bar = document.getElementById('groupSwitcherBar');
+  const listEl = document.getElementById('groupSwitcherList');
+  const actEl = document.getElementById('groupSwitcherActions');
+  if (!bar || !listEl || !actEl) return;
+  const activeSlug = String(window.__AGY_GROUP_SLUG__ || 'default');
+  if (!isAdminViewer && (!groups || groups.length <= 1)) {
+    bar.style.display = 'none';
+    return;
+  }
+  bar.style.display = 'flex';
+  listEl.innerHTML = (groups || []).map((g) => {
+    const isAct = g.slug === activeSlug;
+    const href = (g.basePath || '') + '/';
+    const gStr = g.geminiWeeklyPct !== null && g.geminiWeeklyPct !== undefined
+      ? '<span class="group-pill-q mono ' + groupQuotaCls(g.geminiWeeklyPct) + '">G ' + Math.round(g.geminiWeeklyPct) + '%</span>'
+      : '';
+    const cStr = g.claudeWeeklyPct !== null && g.claudeWeeklyPct !== undefined
+      ? '<span class="group-pill-q mono ' + groupQuotaCls(g.claudeWeeklyPct) + '">C ' + Math.round(g.claudeWeeklyPct) + '%</span>'
+      : '';
+    const cntStr = g.memberCount !== undefined
+      ? '<span class="group-pill-meta mono">' + g.memberCount + '/' + (g.maxMembers || 6) + '</span>'
+      : '';
+    return '<a class="group-pill' + (isAct ? ' active' : '') + '" href="' + esc(href) + '">' +
+      '<span>' + esc(g.title || g.slug) + '</span>' +
+      gStr + cStr + cntStr +
+      '</a>';
+  }).join('');
+
+  if (!isAdminViewer) {
+    actEl.innerHTML = '';
+    return;
+  }
+  const activeGroup = (groups || []).find((g) => g.slug === activeSlug);
+  const canDelete = activeGroup && !activeGroup.isDefault;
+  actEl.innerHTML =
+    '<button type="button" class="btn btn-sm" id="newGroupBtn">' + esc(lang === 'zh' ? '+ 新增主号组' : '+ Add master group') + '</button>' +
+    (activeGroup ? '<button type="button" class="btn btn-sm btn-ghost" id="renameGroupBtn">' + esc(lang === 'zh' ? '重命名' : 'Rename') + '</button>' : '') +
+    (canDelete ? '<button type="button" class="btn btn-sm btn-danger" id="deleteGroupBtn">' + esc(lang === 'zh' ? '删除该组' : 'Delete') + '</button>' : '');
+
+  document.getElementById('newGroupBtn')?.addEventListener('click', openNewGroupModal);
+  document.getElementById('renameGroupBtn')?.addEventListener('click', async () => {
+    const curTitle = activeGroup?.title || '';
+    const nextTitle = window.prompt(lang === 'zh' ? '输入新的主号家庭组名称：' : 'Enter new group name:', curTitle);
+    if (!nextTitle || !nextTitle.trim() || nextTitle.trim() === curTitle) return;
+    try {
+      const r = await fetch('/api/groups/' + encodeURIComponent(activeSlug), {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'agy-family',
+          ...(adminKey ? { 'X-Admin-Key': adminKey } : {}),
+        },
+        body: JSON.stringify({ title: nextTitle.trim() }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+      showToast(lang === 'zh' ? '已重命名主号组' : 'Group renamed');
+      await fetchBoard({ silent: true });
+      await loadFamilyGroups();
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  });
+  document.getElementById('deleteGroupBtn')?.addEventListener('click', async () => {
+    const ok = await showConfirmDialog(
+      lang === 'zh' ? '删除主号家庭组' : 'Delete master group',
+      lang === 'zh'
+        ? '确定删除「' + (activeGroup?.title || activeSlug) + '」及其所有独立成员与用量记录吗？此操作不可恢复。'
+        : 'Delete "' + (activeGroup?.title || activeSlug) + '" and all its isolated members and usage data? This cannot be undone.',
+      { okLabel: lang === 'zh' ? '确认删除' : 'Delete', danger: true },
+    );
+    if (!ok) return;
+    try {
+      const r = await fetch('/api/groups/' + encodeURIComponent(activeSlug), {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: {
+          'X-Requested-With': 'agy-family',
+          ...(adminKey ? { 'X-Admin-Key': adminKey } : {}),
+        },
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+      location.href = '/';
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  });
+}
+
+async function loadFamilyGroups() {
+  try {
+    const r = await fetch(apiPath('/api/groups'), {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: {
+        ...viewHeaders(),
+        ...(adminKey ? { 'X-Admin-Key': adminKey } : {}),
+      },
+    });
+    if (!r.ok) return;
+    const j = await r.json().catch(() => null);
+    if (!j || !Array.isArray(j.groups)) return;
+    cachedFamilyGroups = j.groups;
+    renderGroupSwitcherBar(j.groups, Boolean(j.isAdmin || hasAdminAuth()));
+  } catch {}
+}
+
+function syncQuickInviteView() {
+  const authBox = document.getElementById('qiAuthBox');
+  const formBox = document.getElementById('qiFormBox');
+  const badge = document.getElementById('qiGroupBadge');
+  const unlocked = hasAdminAuth();
+  if (authBox) authBox.style.display = unlocked ? 'none' : 'block';
+  if (formBox) formBox.style.display = unlocked ? 'block' : 'none';
+  if (badge) {
+    const curTitle = lastBoardData?.boardTitle || window.__AGY_GROUP_SLUG__ || 'default';
+    badge.textContent = (lang === 'zh' ? '当前主号组：' : 'Group: ') + curTitle;
+  }
+}
+
+function openQuickInviteModal() {
+  const err = document.getElementById('qiErr');
+  const authErr = document.getElementById('qiAuthErr');
+  const out = document.getElementById('qiInviteOut');
+  if (err) err.textContent = '';
+  if (authErr) authErr.textContent = '';
+  if (out) { out.style.display = 'none'; out.innerHTML = ''; }
+  syncQuickInviteView();
+  document.getElementById('quickInviteOverlay')?.classList.add('open');
+  syncModalScrollLock();
+  setTimeout(() => {
+    const target = hasAdminAuth() ? document.getElementById('qiName') : document.getElementById('qiAdminKeyInput');
+    target?.focus();
+  }, 30);
+}
+
+function closeQuickInviteModal() {
+  document.getElementById('quickInviteOverlay')?.classList.remove('open');
+  syncModalScrollLock();
+}
+
+document.getElementById('quickInviteBtn')?.addEventListener('click', openQuickInviteModal);
+document.getElementById('closeQuickInvite')?.addEventListener('click', closeQuickInviteModal);
+document.getElementById('quickInviteOverlay')?.addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) closeQuickInviteModal();
+});
+document.getElementById('qiAdminUnlockBtn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('qiAdminUnlockBtn');
+  const keyVal = (document.getElementById('qiAdminKeyInput')?.value || '').trim();
+  const errEl = document.getElementById('qiAuthErr');
+  if (errEl) errEl.textContent = '';
+  if (!keyVal) return;
+  await withBtnLoading(btn, async () => {
+    try {
+      const r = await fetch(apiPath('/api/auth/admin-session'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        redirect: 'error',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Key': keyVal, 'X-Requested-With': 'agy-family' },
+        body: '{}',
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+      isAdminSession = true;
+      document.getElementById('qiAdminKeyInput').value = '';
+      syncQuickInviteView();
+      loadFamilyGroups();
+      setTimeout(() => document.getElementById('qiName')?.focus(), 30);
+    } catch (e) {
+      if (errEl) errEl.textContent = e.message;
+    }
+  });
+});
+document.getElementById('qiAdminKeyInput')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') document.getElementById('qiAdminUnlockBtn')?.click();
+});
+document.getElementById('qiSubmitBtn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('qiSubmitBtn');
+  const errEl = document.getElementById('qiErr');
+  const outEl = document.getElementById('qiInviteOut');
+  if (errEl) errEl.textContent = '';
+  const name = (document.getElementById('qiName')?.value || '').trim();
+  if (!name) {
+    if (errEl) errEl.textContent = lang === 'zh' ? '请填写成员昵称' : 'Member name is required';
+    return;
+  }
+  const rawQuota = (document.getElementById('qiQuotaPct')?.value || '').trim();
+  const rawGem = (document.getElementById('qiQuotaGemini')?.value || '').trim();
+  const raw3p = (document.getElementById('qiQuota3p')?.value || '').trim();
+  const email = (document.getElementById('qiEmail')?.value || '').trim();
+  const role = document.getElementById('qiRole')?.value || 'member';
+  const usageSinceNow = Boolean(document.getElementById('qiUsageSinceNow')?.checked);
+  await withBtnLoading(btn, async () => {
+    try {
+      const res = await adminReq('/api/admin/members', {
+        method: 'POST',
+        body: JSON.stringify({
+          name,
+          role,
+          quotaPct: rawQuota === '' ? null : Number(rawQuota),
+          ...(rawGem !== '' ? { quotaPctGemini: Number(rawGem) } : {}),
+          ...(raw3p !== '' ? { quotaPct3p: Number(raw3p) } : {}),
+          ...(email ? { email } : {}),
+          ...(usageSinceNow ? { usageSince: 'now' } : {}),
+        }),
+      });
+      if (document.getElementById('qiName')) document.getElementById('qiName').value = '';
+      if (document.getElementById('qiEmail')) document.getElementById('qiEmail').value = '';
+      if (document.getElementById('qiQuotaPct')) document.getElementById('qiQuotaPct').value = '';
+      if (document.getElementById('qiQuotaGemini')) document.getElementById('qiQuotaGemini').value = '';
+      if (document.getElementById('qiQuota3p')) document.getElementById('qiQuota3p').value = '';
+      renderInviteResultBox(outEl, {
+        uri: res.inviteUri,
+        name: res.member?.name || name,
+        groupTitle: lastBoardData?.boardTitle || '',
+      });
+      showToast(lang === 'zh' ? '邀请链接已生成' : 'Invite generated');
+      await fetchBoard({ silent: true });
+      await loadFamilyGroups();
+    } catch (e) {
+      if (errEl) errEl.textContent = e.message;
+    }
+  });
+});
+
+function openNewGroupModal() {
+  const err = document.getElementById('ngErr');
+  const out = document.getElementById('ngResultBox');
+  if (err) err.textContent = '';
+  if (out) { out.style.display = 'none'; out.innerHTML = ''; }
+  document.getElementById('newGroupOverlay')?.classList.add('open');
+  syncModalScrollLock();
+  setTimeout(() => document.getElementById('ngTitle')?.focus(), 30);
+}
+function closeNewGroupModal() {
+  document.getElementById('newGroupOverlay')?.classList.remove('open');
+  syncModalScrollLock();
+}
+document.getElementById('closeNewGroup')?.addEventListener('click', closeNewGroupModal);
+document.getElementById('newGroupOverlay')?.addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) closeNewGroupModal();
+});
+document.getElementById('ngSubmitBtn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('ngSubmitBtn');
+  const errEl = document.getElementById('ngErr');
+  const outEl = document.getElementById('ngResultBox');
+  if (errEl) errEl.textContent = '';
+  const title = (document.getElementById('ngTitle')?.value || '').trim();
+  const slug = (document.getElementById('ngSlug')?.value || '').trim();
+  const masterName = (document.getElementById('ngMasterName')?.value || '').trim();
+  const masterEmail = (document.getElementById('ngMasterEmail')?.value || '').trim();
+  if (!title) {
+    if (errEl) errEl.textContent = lang === 'zh' ? '请输入主号家庭组名称' : 'Group name is required';
+    return;
+  }
+  await withBtnLoading(btn, async () => {
+    try {
+      const r = await fetch('/api/groups', {
+        method: 'POST',
+        credentials: 'same-origin',
+        redirect: 'error',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'agy-family',
+          ...(adminKey ? { 'X-Admin-Key': adminKey } : {}),
+        },
+        body: JSON.stringify({ title, slug, masterName, masterEmail }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+      const nextUrl = (j.group?.basePath || '') + '/';
+      if (j.manager?.inviteUri) {
+        const extraHtml =
+          '<div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--hairline);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">' +
+            '<span style="font-size:11px;color:var(--muted)">' +
+              esc(lang === 'zh' ? '多主号同机刷新额度：可运行 agy-family login 为该主号单独授权' : 'Multi-master quota sync: run "agy-family login" for this master') +
+            '</span>' +
+            '<a class="btn btn-sm btn-primary" href="' + esc(nextUrl) + '">' + esc(lang === 'zh' ? '进入该主号看板' : 'Open group board') + '</a>' +
+          '</div>';
+        renderInviteResultBox(outEl, {
+          uri: j.manager.inviteUri,
+          name: j.manager.name,
+          groupTitle: j.group?.title || title,
+          extraHtml,
+        });
+      } else {
+        outEl.style.display = 'block';
+        outEl.innerHTML =
+          '<div style="margin-bottom:8px;color:var(--ink);font-family:var(--font-sans);font-weight:600">' +
+            esc((lang === 'zh' ? '已创建主号家庭组：' : 'Created master group: ') + (j.group?.title || title)) +
+          '</div>' +
+          '<a class="btn btn-sm btn-primary" href="' + esc(nextUrl) + '">' + esc(lang === 'zh' ? '进入该主号看板' : 'Open group board') + '</a>';
+      }
+      if (document.getElementById('ngTitle')) document.getElementById('ngTitle').value = '';
+      if (document.getElementById('ngSlug')) document.getElementById('ngSlug').value = '';
+      if (document.getElementById('ngMasterName')) document.getElementById('ngMasterName').value = '';
+      if (document.getElementById('ngMasterEmail')) document.getElementById('ngMasterEmail').value = '';
+      showToast(lang === 'zh' ? '主号家庭组已创建' : 'Master group created');
+      await loadFamilyGroups();
+    } catch (e) {
+      if (errEl) errEl.textContent = e.message;
+    }
+  });
+});
 
 applyI18n();
 scheduleAutoRefresh();

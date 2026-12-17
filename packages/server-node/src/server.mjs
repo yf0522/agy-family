@@ -5,7 +5,14 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomToken } from '../../server-core/src/crypto.mjs';
-import { checkOfflineMembersAndAlert, createApp, syncServerPricingCache } from '../../server-core/src/index.mjs';
+import {
+  checkOfflineMembersAndAlert,
+  createMultiGroupApp,
+  createScopedDb,
+  ensureGroupsMetaTable,
+  listFamilyGroups,
+  syncServerPricingCache,
+} from '../../server-core/src/index.mjs';
 import { ensureSchemaVersioned } from '../../server-core/src/schema.mjs';
 import { createSqliteAdapter } from './db-sqlite.mjs';
 
@@ -51,7 +58,7 @@ export function startNodeServer({
     ...envDefaults,
   };
 
-  const app = createApp({
+  const app = createMultiGroupApp({
     db,
     adminKey: effectiveAdminKey,
     publicBaseUrl,
@@ -136,7 +143,13 @@ export function startNodeServer({
     setTimeout(async () => {
       try {
         await ensureSchemaVersioned(db);
-        await syncServerPricingCache(db, { force: false });
+        await ensureGroupsMetaTable(db);
+        const groups = await listFamilyGroups(db, { defaultTitle: mergedDefaults.boardTitle });
+        for (const g of groups) {
+          const gdb = createScopedDb(db, g.slug);
+          await ensureSchemaVersioned(gdb);
+          await syncServerPricingCache(gdb, { force: false });
+        }
       } catch {
         // Ignore startup pricing sync errors cleanly.
       }
@@ -145,8 +158,14 @@ export function startNodeServer({
     offlineCheckTimer = setInterval(async () => {
       try {
         await ensureSchemaVersioned(db);
-        await checkOfflineMembersAndAlert(db, { envDefaults: mergedDefaults });
-        await syncServerPricingCache(db, { force: false });
+        await ensureGroupsMetaTable(db);
+        const groups = await listFamilyGroups(db, { defaultTitle: mergedDefaults.boardTitle });
+        for (const g of groups) {
+          const gdb = createScopedDb(db, g.slug);
+          await ensureSchemaVersioned(gdb);
+          await checkOfflineMembersAndAlert(gdb, { envDefaults: mergedDefaults });
+          await syncServerPricingCache(gdb, { force: false });
+        }
       } catch {
         // Ignore transient offline-check failures in background loop.
       }

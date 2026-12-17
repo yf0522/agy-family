@@ -3,7 +3,14 @@
 // including scheduled() Cron Triggers for proactive offline member alerts.
 
 import { isHttpsRequest, isSameOriginOnlyPath, jsonRes } from '../../server-core/src/http-utils.mjs';
-import { checkOfflineMembersAndAlert, createApp, syncServerPricingCache } from '../../server-core/src/index.mjs';
+import {
+  checkOfflineMembersAndAlert,
+  createMultiGroupApp,
+  createScopedDb,
+  ensureGroupsMetaTable,
+  listFamilyGroups,
+  syncServerPricingCache,
+} from '../../server-core/src/index.mjs';
 import { ensureSchemaVersioned } from '../../server-core/src/schema.mjs';
 
 // Cache schema initialization per D1 binding instance within a Worker isolate so we do NOT
@@ -14,6 +21,7 @@ import { ensureSchemaVersioned } from '../../server-core/src/schema.mjs';
 // concurrent cold starts into intermittent 1101s. Concurrent first requests each run the
 // cheap schema_version lookup instead, and the first completed one flips the cache.
 const migratedBindings = new WeakSet();
+const migratedGroupSlugs = new WeakMap();
 
 export function createD1Adapter(d1) {
   if (!d1 || typeof d1.prepare !== 'function') {
@@ -72,7 +80,19 @@ export function createD1Adapter(d1) {
 async function ensureMigratedOnce(rawD1, db) {
   if (migratedBindings.has(rawD1)) return;
   await ensureSchemaVersioned(db);
+  await ensureGroupsMetaTable(db);
   migratedBindings.add(rawD1);
+}
+
+async function ensureGroupMigratedOnce(rawD1, slug, scopedDb) {
+  let set = migratedGroupSlugs.get(rawD1);
+  if (!set) {
+    set = new Set();
+    migratedGroupSlugs.set(rawD1, set);
+  }
+  if (set.has(slug)) return;
+  await ensureSchemaVersioned(scopedDb);
+  set.add(slug);
 }
 
 function extractEnvDefaults(env = {}) {
@@ -145,13 +165,14 @@ export default {
       return dbInitErrorResponse(request, publicBaseUrl);
     }
 
-    const app = createApp({
+    const app = createMultiGroupApp({
       db,
       adminKey: String(env?.AGY_FAMILY_ADMIN_KEY || '').trim(),
       publicBaseUrl,
       envDefaults: extractEnvDefaults(env),
       runtime: 'cloudflare-workers',
       autoMigrate: false,
+      ensureGroupMigratedFn: (slug, scopedDb) => ensureGroupMigratedOnce(env.DB, slug, scopedDb),
     });
     return app(request);
   },
@@ -160,10 +181,18 @@ export default {
     try {
       const db = createD1Adapter(env.DB);
       await ensureMigratedOnce(env.DB, db);
-      const work = Promise.allSettled([
-        checkOfflineMembersAndAlert(db, { envDefaults: extractEnvDefaults(env) }),
-        syncServerPricingCache(db, { force: false }),
-      ]);
+      const envDefaults = extractEnvDefaults(env);
+      const groups = await listFamilyGroups(db, { defaultTitle: envDefaults.boardTitle });
+      const tasks = [];
+      for (const g of groups) {
+        const gdb = createScopedDb(db, g.slug);
+        if (g.slug !== 'default') {
+          await ensureGroupMigratedOnce(env.DB, g.slug, gdb);
+        }
+        tasks.push(checkOfflineMembersAndAlert(gdb, { envDefaults }));
+        tasks.push(syncServerPricingCache(gdb, { force: false }));
+      }
+      const work = Promise.allSettled(tasks);
       if (ctx && typeof ctx.waitUntil === 'function') {
         ctx.waitUntil(work);
       } else {

@@ -30,8 +30,18 @@ import {
   syncServerPricingCache,
 } from './stats.mjs';
 import { FAVICON_SVG, renderDashboardHtml } from './ui.mjs';
+import {
+  createMultiGroupApp as createMultiGroupAppInternal,
+  createScopedDb,
+  ensureGroupsMetaTable,
+  listFamilyGroups,
+} from './multi-group.mjs';
 
-export { SERVER_VERSION };
+export { SERVER_VERSION, createScopedDb, ensureGroupsMetaTable, listFamilyGroups };
+
+export function createMultiGroupApp(opts = {}) {
+  return createMultiGroupAppInternal({ ...opts, createAppFn: createApp });
+}
 
 export function createApp({
   db,
@@ -44,10 +54,12 @@ export function createApp({
   nowFn = () => Date.now(),
   autoMigrate = true,
   authRateLimit = { maxFailures: 5, windowMs: 120_000, lockMs: 60_000 },
+  basePath = '',
+  groupSlug = 'default',
 } = {}) {
   let migrated = false;
-  const auth = createAuthHelpers({ db, adminKey, publicBaseUrl, authRateLimit });
-  const ctx = { db, adminKey, publicBaseUrl, envDefaults, runtime, serverVersion, fetchFn, auth };
+  const auth = createAuthHelpers({ db, adminKey, publicBaseUrl, authRateLimit, groupSlug, basePath });
+  const ctx = { db, adminKey, publicBaseUrl, envDefaults, runtime, serverVersion, fetchFn, auth, groupSlug, basePath };
 
   async function initIfNeeded() {
     if (autoMigrate && !migrated) {
@@ -147,7 +159,7 @@ export function createApp({
       // Dashboard Shell HTML
       if (request.method === 'GET' && path === '/') {
         const settings = await loadSettings(db, envDefaults);
-        return htmlRes(renderDashboardHtml({ boardTitle: settings.boardTitle }));
+        return htmlRes(renderDashboardHtml({ boardTitle: settings.boardTitle, basePath, groupSlug }));
       }
 
       // Board JSON

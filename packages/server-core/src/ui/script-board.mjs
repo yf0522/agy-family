@@ -355,7 +355,7 @@ async function loadMemberDetail(memberId, opts) {
   }
   const qs = buildBoardQueryParams(false);
   try {
-    const res = await fetch('/api/board/member/' + encodeURIComponent(memberId) + '?' + qs.toString(), { headers: viewHeaders(), credentials: 'same-origin', redirect: 'error' });
+    const res = await fetch(apiPath('/api/board/member/') + encodeURIComponent(memberId) + '?' + qs.toString(), { headers: viewHeaders(), credentials: 'same-origin', redirect: 'error' });
     if (seq !== detailReqSeq) return;
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();

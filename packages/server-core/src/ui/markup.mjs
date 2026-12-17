@@ -77,6 +77,7 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
   </div>
 
   <div class="header-actions">
+    <button class="btn btn-primary" id="quickInviteBtn" data-i18n="quickInviteBtn">+ 邀请成员</button>
     <button class="btn" id="guideBtn" data-i18n="guideBtn">加入指南</button>
     <button class="btn" id="exportCsvBtn">
       <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -91,9 +92,14 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
         <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
       </svg>
     </a>
-    <button class="btn btn-primary" id="adminBtn" data-i18n="admin">家庭组管理</button>
+    <button class="btn" id="adminBtn" data-i18n="admin">家庭组管理</button>
   </div>
 </header>
+
+<div class="group-bar" id="groupSwitcherBar" style="display:none" aria-label="主号家庭组切换">
+  <div class="group-bar-list" id="groupSwitcherList"></div>
+  <div class="group-bar-actions" id="groupSwitcherActions"></div>
+</div>
 
 <main class="shell" id="app">
   <!-- Optional Single-Line Reconciliation Notice -->
@@ -650,6 +656,117 @@ export function renderBodyMarkup({ safeTitle, faviconSvg }) {
         </div>
       </div>
     </div>
+  </div>
+</div>
+
+<div class="overlay" id="quickInviteOverlay" role="dialog" aria-modal="true" aria-labelledby="quickInviteTitle">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <h2 id="quickInviteTitle" data-i18n="quickInviteTitle">生成成员邀请链接</h2>
+        <div class="mono" id="qiGroupBadge" style="font-size:11px;color:var(--muted);margin-top:2px"></div>
+      </div>
+      <button type="button" class="btn btn-ghost btn-icon" id="closeQuickInvite" aria-label="Close">✕</button>
+    </div>
+
+    <div id="qiAuthBox" style="display:none">
+      <div style="font-size:12.5px;color:var(--body);margin-bottom:10px" data-i18n="qiNeedAdmin">请输入管理员密钥（AGY_FAMILY_ADMIN_KEY）后即可在页面直接生成成员邀请链接。</div>
+      <div class="field">
+        <label data-i18n="adminKeyLbl">管理员密钥 (AGY_FAMILY_ADMIN_KEY)</label>
+        <input type="password" id="qiAdminKeyInput" class="mono" placeholder="adm_..." />
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
+        <button type="button" class="btn btn-primary" id="qiAdminUnlockBtn" data-i18n="unlock">解锁并继续</button>
+        <span id="qiAuthErr" style="font-size:12px;color:var(--danger)"></span>
+      </div>
+    </div>
+
+    <div id="qiFormBox" style="display:none">
+      <div class="row-2">
+        <div class="field">
+          <label for="qiName" data-i18n="name">成员姓名 / 昵称</label>
+          <input id="qiName" placeholder="如：Alice" />
+        </div>
+        <div class="field">
+          <label for="qiRole" data-i18n="roleLbl">家庭组角色</label>
+          <select id="qiRole">
+            <option value="member" data-i18n="roleMember">家庭成员</option>
+            <option value="manager" data-i18n="roleManager">主号（家庭组管理员）</option>
+          </select>
+        </div>
+      </div>
+      <div class="row-2">
+        <div class="field">
+          <label for="qiEmail" data-i18n="qiEmailLbl">成员 Google 邮箱（推荐 · 切个人号自动免计）</label>
+          <input id="qiEmail" class="mono" type="email" autocomplete="off" placeholder="alice@gmail.com" />
+        </div>
+        <div class="field">
+          <label for="qiQuotaPct" data-i18n="quotaPctLbl">配额比例 (%)</label>
+          <input id="qiQuotaPct" class="mono" type="number" min="0" max="100" step="0.5" placeholder="留空均分 · 0 = 仅网页端" />
+        </div>
+      </div>
+      <details class="adv-details" style="margin-top:4px;margin-bottom:8px">
+        <summary style="font-size:12px" data-i18n="qiPoolToggle">可选：分别设置 Gemini / Claude 周池份额</summary>
+        <div class="adv-details-body">
+          <div class="row-2">
+            <div class="field" style="margin-bottom:0">
+              <label for="qiQuotaGemini" data-i18n="quotaPctGeminiLbl">Gemini 池份额 (%)</label>
+              <input id="qiQuotaGemini" class="mono" type="number" min="0" max="100" step="0.5" placeholder="留空沿用总份额" />
+            </div>
+            <div class="field" style="margin-bottom:0">
+              <label for="qiQuota3p" data-i18n="quotaPct3pLbl">Claude / 第三方池份额 (%)</label>
+              <input id="qiQuota3p" class="mono" type="number" min="0" max="100" step="0.5" placeholder="留空沿用总份额" />
+            </div>
+          </div>
+        </div>
+      </details>
+      <label class="quota-unlock-check" style="margin-bottom:10px">
+        <input type="checkbox" id="qiUsageSinceNow" checked />
+        <span data-i18n="newMemberUsageSinceNowLbl">仅从现在开始统计（拉新进组成员请勾选，避免计入入组前 31 天历史）</span>
+      </label>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary" id="qiSubmitBtn" data-i18n="qiGenBtn">生成邀请链接</button>
+        <span id="qiErr" style="font-size:12px;color:var(--danger)"></span>
+      </div>
+      <div id="qiInviteOut" style="display:none" class="invite-box mono"></div>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="newGroupOverlay" role="dialog" aria-modal="true" aria-labelledby="newGroupTitle">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2 id="newGroupTitle" data-i18n="newGroupTitle">新增主号家庭组</h2>
+      <button type="button" class="btn btn-ghost btn-icon" id="closeNewGroup" aria-label="Close">✕</button>
+    </div>
+    <div style="font-size:12px;color:var(--body);margin-bottom:12px;line-height:1.5" data-i18n="newGroupDesc">
+      在同一个看板与 Cloudflare D1 中新增一个独立主号家庭组（独立 6 人席位、独立 Gemini/Claude 双池与配额核算），成员使用官方 agy-family CLI 即可直接接入。
+    </div>
+    <div class="row-2">
+      <div class="field">
+        <label for="ngTitle" data-i18n="ngTitleLbl">主号家庭组名称</label>
+        <input id="ngTitle" placeholder="如：主号 2 · 家庭组" />
+      </div>
+      <div class="field">
+        <label for="ngSlug" data-i18n="ngSlugLbl">路径标识（选填 · 小写字母/数字）</label>
+        <input id="ngSlug" class="mono" placeholder="留空自动生成，如 team2" />
+      </div>
+    </div>
+    <div class="row-2">
+      <div class="field">
+        <label for="ngMasterName" data-i18n="ngMasterNameLbl">主号显示名（选填 · 填则立即生成主号邀请）</label>
+        <input id="ngMasterName" placeholder="如：Carl" />
+      </div>
+      <div class="field">
+        <label for="ngMasterEmail" data-i18n="ngMasterEmailLbl">主号 Google 邮箱（选填）</label>
+        <input id="ngMasterEmail" class="mono" type="email" autocomplete="off" placeholder="master2@gmail.com" />
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px">
+      <button type="button" class="btn btn-primary" id="ngSubmitBtn" data-i18n="ngCreateBtn">创建主号家庭组</button>
+      <span id="ngErr" style="font-size:12px;color:var(--danger)"></span>
+    </div>
+    <div id="ngResultBox" style="display:none" class="invite-box mono"></div>
   </div>
 </div>
 

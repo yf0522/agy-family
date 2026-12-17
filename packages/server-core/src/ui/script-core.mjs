@@ -24,6 +24,16 @@ const I18N = {
     today: '今日', week: '近 7 天', cycle: '本周期', days30: '30 天',
     srcAll: '全部', srcIde: '桌面 IDE', chart24h: '24 小时', chartDaily: '按日走势',
     guideBtn: '加入指南', admin: '家庭组管理', exportCsv: '导出 CSV', lock: '锁定退出',
+    quickInviteBtn: '+ 邀请成员', quickInviteTitle: '生成成员邀请链接',
+    qiNeedAdmin: '请输入管理员密钥（AGY_FAMILY_ADMIN_KEY）后即可在页面直接生成成员邀请链接。',
+    qiEmailLbl: '成员 Google 邮箱（推荐 · 切个人号自动免计）',
+    qiPoolToggle: '可选：分别设置 Gemini / Claude 周池份额',
+    qiGenBtn: '生成邀请链接',
+    newGroupTitle: '新增主号家庭组',
+    newGroupDesc: '在同一个看板与 Cloudflare D1 中新增一个独立主号家庭组（独立 6 人席位、独立 Gemini/Claude 双池与配额核算），成员使用官方 agy-family CLI 即可直接接入。',
+    ngTitleLbl: '主号家庭组名称', ngSlugLbl: '路径标识（选填 · 小写字母/数字）',
+    ngMasterNameLbl: '主号显示名（选填 · 填则立即生成主号邀请）', ngMasterEmailLbl: '主号 Google 邮箱（选填）',
+    ngCreateBtn: '创建主号家庭组',
     heroSpend: '家庭组总用量', kpiQuota: '配额状态', kpiCache: '缓存命中与端侧', kpiMaster: '主号订阅额度', bindMasterLink: '立即同步',
     membersPanelTitle: '成员配额与已上报用量',
     colMember: '家庭成员', colCap: '分配份额与进度', colUsd: '已上报用量占比', colTokens: 'Tokens / 轮次', colMix: '主要模型与端',
@@ -97,6 +107,16 @@ const I18N = {
     today: 'Today', week: '7 days', cycle: 'Cycle', days30: '30 days',
     srcAll: 'All', srcIde: 'IDE', chart24h: '24h', chartDaily: 'Daily',
     guideBtn: 'How to join', admin: 'Manage family', exportCsv: 'Export CSV', lock: 'Lock',
+    quickInviteBtn: '+ Invite member', quickInviteTitle: 'Generate member invite link',
+    qiNeedAdmin: 'Enter your manager secret (AGY_FAMILY_ADMIN_KEY) to generate invite links directly here.',
+    qiEmailLbl: 'Member Google email (recommended · auto-pauses on personal acct)',
+    qiPoolToggle: 'Optional: set Gemini / Claude weekly pool shares separately',
+    qiGenBtn: 'Generate invite link',
+    newGroupTitle: 'Add master family group',
+    newGroupDesc: 'Create another isolated master family group on this same board & D1 database (own 6 seats, own Gemini/Claude weekly pools). Works directly with official agy-family CLI.',
+    ngTitleLbl: 'Group name', ngSlugLbl: 'URL slug (optional · lowercase/digits)',
+    ngMasterNameLbl: 'Master display name (optional · generates master invite)', ngMasterEmailLbl: 'Master Google email (optional)',
+    ngCreateBtn: 'Create master group',
     heroSpend: 'Family group usage', kpiQuota: 'Quota status', kpiCache: 'Cache & clients', kpiMaster: 'Master subscription', bindMasterLink: 'Sync now',
     membersPanelTitle: 'Member quotas & reported usage',
     colMember: 'Family member', colCap: 'Quota & progress', colUsd: 'Share of reported usage', colTokens: 'Tokens / steps', colMix: 'Primary model & client',
@@ -188,6 +208,56 @@ let lastBoardData = null;
 let adminKey = '';
 try { sessionStorage.removeItem('agf_admin_key'); } catch {}
 let isAdminSession = false;
+function apiPath(p) {
+  const base = String(window.__AGY_BASE_PATH__ || '').replace(/\\/+$/, '');
+  return base + p;
+}
+function buildInviteFormats(uri, name, groupTitle) {
+  const cliOneLiner = 'npm i -g agy-family && agy-family join "' + uri + '"';
+  const boardName = groupTitle || lastBoardData?.boardTitle || 'Antigravity';
+  const aiPrompt = lang === 'zh'
+    ? '请帮我接入 Antigravity 家庭组「' + boardName + '」（成员：' + (name || 'Member') + '）。如果本机尚未安装 agy-family，请先执行 npm i -g agy-family（需要 Node.js >= 22.13），然后执行以下命令完成加入与首次同步：\\n' + cliOneLiner
+    : 'Please connect this machine to the "' + boardName + '" Antigravity family group (member: ' + (name || 'Member') + '). Install agy-family if missing (Node.js >= 22.13) and run:\\n' + cliOneLiner;
+  return { uri, cliOneLiner, aiPrompt };
+}
+function renderInviteResultBox(boxEl, { uri, name, groupTitle, extraHtml = '' } = {}) {
+  if (!boxEl || !uri) return;
+  latestInviteUri = uri;
+  const fmt = buildInviteFormats(uri, name, groupTitle);
+  boxEl.style.display = 'block';
+  boxEl.innerHTML =
+    '<div style="margin-bottom:6px;color:var(--ink);font-family:var(--font-sans);font-weight:600">' + esc(name || 'Member') + ' — ' +
+      esc(lang === 'zh' ? '专属邀请已生成（仅显示一次 · 桌面 IDE 与 CLI 通用）' : 'Invite generated (shown once · IDE & CLI)') +
+    '</div>' +
+    '<div class="invite-uri-val" style="color:var(--body);margin-bottom:6px">' + esc(fmt.uri) + '</div>' +
+    '<div style="font-size:11px;color:var(--muted);margin-bottom:8px">' + esc(fmt.cliOneLiner) + '</div>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+      '<button type="button" class="btn btn-sm btn-primary" data-inv-copy="uri">' + esc(lang === 'zh' ? '复制邀请链接' : 'Copy invite link') + '</button>' +
+      '<button type="button" class="btn btn-sm" data-inv-copy="cli">' + esc(lang === 'zh' ? '复制一行命令' : 'Copy 1-line CLI') + '</button>' +
+      '<button type="button" class="btn btn-sm" data-inv-copy="prompt">' + esc(lang === 'zh' ? '复制 AI 话术' : 'Copy AI prompt') + '</button>' +
+    '</div>' +
+    extraHtml;
+  const map = {
+    uri: [fmt.uri, lang === 'zh' ? '已复制专属邀请链接' : 'Copied invite URI'],
+    cli: [fmt.cliOneLiner, lang === 'zh' ? '已复制一行接入命令' : 'Copied 1-line CLI command'],
+    prompt: [fmt.aiPrompt, lang === 'zh' ? '已复制 AI 接入话术' : 'Copied AI setup prompt'],
+  };
+  boxEl.querySelectorAll('[data-inv-copy]').forEach((btn) => {
+    const orig = btn.textContent;
+    btn.addEventListener('click', async () => {
+      const entry = map[btn.getAttribute('data-inv-copy')];
+      if (!entry) return;
+      try {
+        await copyText(entry[0]);
+        btn.textContent = '✓ ' + t('copied');
+        showToast(entry[1], 'ok');
+        setTimeout(() => { if (btn.isConnected) btn.textContent = orig; }, 2200);
+      } catch {
+        showToast(lang === 'zh' ? '复制失败，请手动选中复制' : 'Copy failed', 'err');
+      }
+    });
+  });
+}
 function hasAdminAuth() {
   return Boolean(adminKey || isAdminSession);
 }
@@ -618,7 +688,7 @@ async function fetchLatestReleaseInfo(opts) {
   if (urlKey) headers['X-View-Key'] = urlKey;
   if (adminKey) headers['X-Admin-Key'] = adminKey;
   try {
-    const res = await fetch('/api/release/latest' + (force ? '?force=1' : ''), {
+    const res = await fetch(apiPath('/api/release/latest') + (force ? '?force=1' : ''), {
       credentials: 'same-origin',
       cache: 'no-store',
       headers,
@@ -650,7 +720,7 @@ function startUpgradeHealthPoll(prevVer) {
   const pollOnce = async () => {
     attempts += 1;
     try {
-      const r = await fetch('/health', { cache: 'no-store', credentials: 'same-origin' });
+      const r = await fetch(apiPath('/health'), { cache: 'no-store', credentials: 'same-origin' });
       if (r.ok) {
         const d = await r.json();
         const nextVer = String(d?.version || '').replace(/^v/i, '').trim();
@@ -1018,7 +1088,7 @@ async function fetchBoard(opts) {
 
   const qs = buildBoardQueryParams(true);
   try {
-    const res = await fetch('/api/board?' + qs.toString(), {
+    const res = await fetch(apiPath('/api/board') + '?' + qs.toString(), {
       headers: viewHeaders(),
       redirect: 'error',
       credentials: 'same-origin',
@@ -1070,7 +1140,7 @@ async function fetchBoard(opts) {
           if (errEl) errEl.textContent = '';
           if (!keyVal) return;
           await withBtnLoading(btn, async () => {
-            const r = await fetch('/api/auth/admin-session', {
+            const r = await fetch(apiPath('/api/auth/admin-session'), {
               method: 'POST',
               credentials: 'same-origin',
               redirect: 'error',
@@ -1125,6 +1195,7 @@ async function fetchBoard(opts) {
     lastBoardFetchedAt = Date.now();
     lastBoardData = data;
     renderBoard(data);
+    if (typeof loadFamilyGroups === 'function') loadFamilyGroups();
     if (isTabOrManual) {
       triggerReveal(document.getElementById('memberRows'));
       triggerReveal(document.getElementById('modelList'));

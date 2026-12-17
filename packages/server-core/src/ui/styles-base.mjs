@@ -102,6 +102,69 @@ export const STYLES_BASE = `  :root {
     justify-content: space-between;
     gap: 8px 12px;
   }
+  .group-bar {
+    background: var(--canvas-soft);
+    border-bottom: 1px solid var(--hairline);
+    padding: 6px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    flex-wrap: wrap;
+  }
+  .group-bar-list {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .group-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 11px;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--hairline-strong);
+    background: var(--surface-card);
+    color: var(--body);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    text-decoration: none;
+    transition: border-color .14s ease, background .14s ease, color .14s ease;
+  }
+  .group-pill:hover {
+    border-color: var(--primary);
+    color: var(--ink);
+  }
+  .group-pill.active {
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .group-pill-meta {
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+  .group-pill-q {
+    font-size: 10.5px;
+    padding: 1px 5px;
+    border-radius: var(--r-xs);
+    background: var(--canvas-soft);
+    border: 1px solid var(--hairline);
+  }
+  .group-pill-q.is-good { color: var(--good); }
+  .group-pill-q.is-warn { color: var(--warn); }
+  .group-pill-q.is-danger { color: var(--danger); }
+  .group-bar-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
   .brand-cluster {
     display: flex;
     align-items: center;

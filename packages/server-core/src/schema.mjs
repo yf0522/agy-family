@@ -220,6 +220,7 @@ export const SCHEMA_STATEMENTS = Object.freeze([
     member_id TEXT,
     token_hash_snapshot TEXT,
     scope TEXT NOT NULL DEFAULT 'member',
+    group_slug TEXT,
     expires_at INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL
@@ -294,6 +295,12 @@ const LEGACY_COLUMN_MIGRATIONS = Object.freeze([
       ['covered_pct', 'ALTER TABLE quota_pool_changes ADD COLUMN covered_pct REAL'],
       ['covered_at', 'ALTER TABLE quota_pool_changes ADD COLUMN covered_at INTEGER'],
       ['covered_usd', 'ALTER TABLE quota_pool_changes ADD COLUMN covered_usd REAL'],
+    ],
+  ],
+  [
+    'web_sessions',
+    [
+      ['group_slug', 'ALTER TABLE web_sessions ADD COLUMN group_slug TEXT'],
     ],
   ],
 ]);

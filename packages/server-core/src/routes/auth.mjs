@@ -23,7 +23,14 @@ import {
 } from '../http-utils.mjs';
 import { loadSettings } from '../stats.mjs';
 
-export function createAuthHelpers({ db, adminKey = '', publicBaseUrl = '', authRateLimit }) {
+export function createAuthHelpers({
+  db,
+  adminKey = '',
+  publicBaseUrl = '',
+  authRateLimit,
+  groupSlug = 'default',
+  basePath = '',
+}) {
   const adminKeyHashPromise = adminKey ? sha256Hex(adminKey) : Promise.resolve('');
 
   async function checkRateLimit(scope, ip, now) {
@@ -60,13 +67,14 @@ export function createAuthHelpers({ db, adminKey = '', publicBaseUrl = '', authR
       try {
         const sHash = await sha256Hex(rawCookie);
         const sess = await db.get(
-          'SELECT session_hash, member_id, token_hash_snapshot, scope, expires_at FROM web_sessions WHERE session_hash = ? AND expires_at > ?',
+          'SELECT session_hash, member_id, token_hash_snapshot, scope, group_slug, expires_at FROM web_sessions WHERE session_hash = ? AND expires_at > ?',
           [sHash, now],
         );
         if (sess) {
           const snap = parseSessionSnapshot(sess.token_hash_snapshot);
           const isAdminScope = sess.scope === 'admin';
           const isViewerScope = sess.scope === 'viewer';
+          const sameGroup = !sess.group_slug || sess.group_slug === groupSlug;
           if (isAdminScope || isViewerScope) {
             const currentAdminHash = await adminKeyHashPromise;
             const adminValid = Boolean(
@@ -74,7 +82,7 @@ export function createAuthHelpers({ db, adminKey = '', publicBaseUrl = '', authR
             );
             if (!adminValid) {
               await db.run('DELETE FROM web_sessions WHERE session_hash = ?', [sHash]).catch(() => {});
-            } else if (sess.member_id) {
+            } else if (sess.member_id && sameGroup) {
               const mem = await db.get('SELECT id, name, role, token_hash, active FROM members WHERE id = ?', [sess.member_id]);
               if (!mem || !mem.active || (snap.memberTokenHash && mem.token_hash !== snap.memberTokenHash)) {
                 await db.run('DELETE FROM web_sessions WHERE session_hash = ?', [sHash]).catch(() => {});
@@ -103,20 +111,24 @@ export function createAuthHelpers({ db, adminKey = '', publicBaseUrl = '', authR
               };
             }
           } else if (sess.member_id) {
-            const mem = await db.get('SELECT id, name, role, token_hash, active FROM members WHERE id = ?', [sess.member_id]);
-            if (!mem || !mem.active || (snap.memberTokenHash && mem.token_hash !== snap.memberTokenHash)) {
-              await db.run('DELETE FROM web_sessions WHERE session_hash = ?', [sHash]).catch(() => {});
+            if (!sameGroup) {
+              // Member session belongs to a different family group; leave cookie intact without granting access here.
             } else {
-              return {
-                authenticated: true,
-                via: 'cookie',
-                scope: 'member',
-                isAdmin: false,
-                memberId: mem.id,
-                memberName: mem.name,
-                memberRole: mem.role,
-                sessionHash: sHash,
-              };
+              const mem = await db.get('SELECT id, name, role, token_hash, active FROM members WHERE id = ?', [sess.member_id]);
+              if (!mem || !mem.active || (snap.memberTokenHash && mem.token_hash !== snap.memberTokenHash)) {
+                await db.run('DELETE FROM web_sessions WHERE session_hash = ?', [sHash]).catch(() => {});
+              } else {
+                return {
+                  authenticated: true,
+                  via: 'cookie',
+                  scope: 'member',
+                  isAdmin: false,
+                  memberId: mem.id,
+                  memberName: mem.name,
+                  memberRole: mem.role,
+                  sessionHash: sHash,
+                };
+              }
             }
           } else {
             // Unbound non-admin session with no member_id should never exist; clean it up.
@@ -380,7 +392,7 @@ export function createAuthHelpers({ db, adminKey = '', publicBaseUrl = '', authR
 }
 
 export async function handleAuthRoute({ request, url, path, now, ctx }) {
-  const { db, adminKey, publicBaseUrl, envDefaults, auth } = ctx;
+  const { db, adminKey, publicBaseUrl, envDefaults, auth, groupSlug = 'default', basePath = '' } = ctx;
 
   // One-time CLI login ticket redemption -> HttpOnly session cookie -> redirect to clean /
   if (request.method === 'GET' && path === '/auth/enter') {
@@ -455,15 +467,17 @@ export async function handleAuthRoute({ request, url, path, now, ctx }) {
 
     const rawSession = randomToken('ags', 24);
     const sessionHash = await sha256Hex(rawSession);
+    const sessionGroupSlug = ticketRow.member_id ? groupSlug : null;
     await runBatchedWrites(db, [
       { sql: 'DELETE FROM web_sessions WHERE expires_at <= ?', params: [now] },
       {
-        sql: 'INSERT INTO web_sessions (session_hash, member_id, token_hash_snapshot, scope, expires_at, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        sql: 'INSERT INTO web_sessions (session_hash, member_id, token_hash_snapshot, scope, group_slug, expires_at, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         params: [
           sessionHash,
           ticketRow.member_id || null,
           snapshot,
           nextScope,
+          sessionGroupSlug,
           now + SESSION_TTL_MS,
           now,
           now,
@@ -474,7 +488,7 @@ export async function handleAuthRoute({ request, url, path, now, ctx }) {
     return new Response(null, {
       status: 302,
       headers: {
-        Location: '/',
+        Location: basePath ? `${basePath}/` : '/',
         'Set-Cookie': buildSessionCookie(rawSession, request, url, SESSION_TTL_SEC, publicBaseUrl),
         'Cache-Control': 'no-store',
         'Referrer-Policy': 'no-referrer',
@@ -552,7 +566,7 @@ export async function handleAuthRoute({ request, url, path, now, ctx }) {
     await runBatchedWrites(db, [
       { sql: 'DELETE FROM web_sessions WHERE expires_at <= ?', params: [now] },
       {
-        sql: 'INSERT INTO web_sessions (session_hash, member_id, token_hash_snapshot, scope, expires_at, created_at, last_seen_at) VALUES (?, NULL, ?, ?, ?, ?, ?)',
+        sql: 'INSERT INTO web_sessions (session_hash, member_id, token_hash_snapshot, scope, group_slug, expires_at, created_at, last_seen_at) VALUES (?, NULL, ?, ?, NULL, ?, ?, ?)',
         params: [sessionHash, snapshot, 'admin', now + SESSION_TTL_MS, now, now],
       },
     ]);

@@ -23,12 +23,14 @@ export const FAVICON_SVG =
 
 const FAVICON_DATA_URI = 'data:image/svg+xml,' + encodeURIComponent(FAVICON_SVG);
 
-export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组' } = {}) {
+export function renderDashboardHtml({ boardTitle = 'Antigravity 家庭组', basePath = '', groupSlug = 'default' } = {}) {
   const safeTitle = String(boardTitle)
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
+  const safeBasePath = JSON.stringify(String(basePath || ''));
+  const safeGroupSlug = JSON.stringify(String(groupSlug || 'default'));
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -48,6 +50,8 @@ ${STYLES_MODALS}
 </head>
 ${renderBodyMarkup({ safeTitle, faviconSvg: FAVICON_SVG })}
 <script>
+window.__AGY_BASE_PATH__ = ${safeBasePath};
+window.__AGY_GROUP_SLUG__ = ${safeGroupSlug};
 ${renderScriptCore()}
 ${SCRIPT_BOARD}
 ${SCRIPT_ADMIN}

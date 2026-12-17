@@ -4,7 +4,7 @@ export const SCRIPT_ADMIN = `// Admin API helpers
 async function adminReq(path, opts = {}) {
   const hdrs = { 'Content-Type': 'application/json', 'X-Requested-With': 'agy-family', ...(opts.headers || {}) };
   if (adminKey) hdrs['X-Admin-Key'] = adminKey;
-  const res = await fetch(path, {
+  const res = await fetch(apiPath(path), {
     credentials: 'same-origin',
     ...opts,
     redirect: 'error',
@@ -16,53 +16,8 @@ async function adminReq(path, opts = {}) {
 }
 
 function showInvite(uri, name) {
-  latestInviteUri = uri;
-  const cliOneLiner = 'npm i -g agy-family && agy-family join "' + uri + '"';
   const box = document.getElementById('newInviteOut');
-  box.style.display = 'block';
-  box.innerHTML =
-    '<div style="margin-bottom:6px;color:var(--ink);font-family:var(--font-sans);font-weight:600">' + esc(name) + ' — ' +
-    (lang === 'zh' ? '专属接入命令（仅显示一次 · 桌面 IDE 与 CLI 通用）' : 'Personal 1-line setup (shown once · IDE & CLI)') + '</div>' +
-    '<div id="inviteUriText" style="color:var(--body)">' + esc(cliOneLiner) + '</div>' +
-    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
-      '<button class="btn btn-sm btn-primary" id="copyCliCmdBtn">' + esc(lang === 'zh' ? '复制一行接入命令 (IDE + CLI)' : 'Copy 1-line setup (IDE + CLI)') + '</button>' +
-      '<button class="btn btn-sm" id="copyInviteBtn">' + esc(t('copyInvite')) + '</button>' +
-    '</div>';
-  const bindCopyBtn = (btnId, textToCopy, toastMsg) => {
-    const btn = document.getElementById(btnId);
-    if (!btn) return;
-    const origLabel = btn.textContent;
-    btn.addEventListener('click', async () => {
-      try {
-        await copyText(textToCopy);
-        btn.textContent = '✓ ' + t('copied');
-        showToast(toastMsg, 'ok');
-        setTimeout(() => {
-          if (btn.isConnected) btn.textContent = origLabel;
-        }, 2200);
-      } catch {
-        const uriEl = document.getElementById('inviteUriText');
-        if (uriEl && window.getSelection) {
-          const range = document.createRange();
-          range.selectNodeContents(uriEl);
-          const sel = window.getSelection();
-          sel.removeAllRanges();
-          sel.addRange(range);
-        }
-        showToast(lang === 'zh' ? '已自动全选，请按 Cmd+C / Ctrl+C 复制' : 'Selected — press Cmd+C / Ctrl+C to copy', 'err');
-      }
-    });
-  };
-  bindCopyBtn(
-    'copyCliCmdBtn',
-    cliOneLiner,
-    lang === 'zh' ? '已复制一行接入命令到剪贴板' : 'Copied 1-line setup command',
-  );
-  bindCopyBtn(
-    'copyInviteBtn',
-    latestInviteUri,
-    lang === 'zh' ? '已复制专属邀请码到剪贴板' : 'Copied invite URI',
-  );
+  renderInviteResultBox(box, { uri, name, groupTitle: lastBoardData?.boardTitle || '' });
 }
 
 function setAdminUnlockedState(unlocked) {
